@@ -242,7 +242,9 @@ if('serviceWorker' in navigator){
   .game-plan-set-card textarea{ background:var(--surface); border:1px solid var(--border); border-radius:6px; padding:.4rem .5rem; font-size:.8rem; color:var(--text); width:100%; min-height:3.4rem; resize:vertical; }
   .game-plan-set-thumb{ width:100%; aspect-ratio:16/10; background:var(--surface); border:1px dashed var(--border); border-radius:6px; display:flex; align-items:center; justify-content:center; overflow:hidden; color:var(--text-dim); font-size:.72rem; text-align:center; padding:.3rem; }
   .game-plan-set-thumb img{ width:100%; height:100%; object-fit:contain; }
-  .game-plan-set-actions{ display:flex; gap:.4rem; }
+  .game-plan-set-actions{ display:flex; gap:.4rem; align-items:center; }
+  .game-plan-set-actions .set-move{ margin-left:auto; display:flex; gap:.25rem; }
+  .game-plan-set-actions .set-move .btn-reorder{ font-size:.7rem; padding:.25rem .45rem; }
 
   /* Editor de recorte (modal a pantalla completa) */
   .crop-modal{ position:fixed; inset:0; background:rgba(15,17,20,.72); z-index:200; display:flex; align-items:center; justify-content:center; padding:1.2rem; }
@@ -976,11 +978,12 @@ if('serviceWorker' in navigator){
           </div>
 
           <div class="game-plan-sets-head">
-            <h4>Cómo les defendemos — sus 3 sets</h4>
+            <h4>Cómo les defendemos — sus sets</h4>
             <span class="empty-hint" id="gamePlanNoSystemsHint" hidden>Sube primero el PDF en "Sistemas de juego" (arriba) para poder recortar los sets.</span>
           </div>
           <p class="game-plan-hint" style="margin:-.4rem 0 .6rem;">El nombre es solo para identificarlo aquí — en el PDF no hace falta, ya se ve en el propio recorte.</p>
           <div id="gamePlanSetsList" class="game-plan-sets-list"></div>
+          <button type="button" class="link-btn src-add-row" id="btnAddGamePlanSet">+ Añadir set</button>
 
           <div class="game-plan-text-field">
             <h4>Sus fuentes de generación</h4>
@@ -1216,7 +1219,7 @@ if('serviceWorker' in navigator){
       gamePlanDefendTitle: 'CÓMO LES DEFENDEMOS',
       gamePlanFuentesTitle: 'SUS FUENTES DE GENERACIÓN',
       gamePlanFuentesEmpty: 'Ninguna marcada con "Plan" en Fuentes de generación.',
-      gamePlanSetsTitle: 'SUS 3 SETS',
+      gamePlanSetsTitle: 'SUS SETS',
       gamePlanSetLabel: 'SET ',
       gamePlanSinRecorte: 'Sin recorte',
       gamePlanAttackTitle: 'CÓMO LES ATACAMOS',
@@ -1284,7 +1287,7 @@ if('serviceWorker' in navigator){
       gamePlanDefendTitle: 'HOW WE DEFEND THEM',
       gamePlanFuentesTitle: 'THEIR SCORING SOURCES',
       gamePlanFuentesEmpty: 'None marked "Plan" in Scoring sources.',
-      gamePlanSetsTitle: 'THEIR 3 SETS',
+      gamePlanSetsTitle: 'THEIR SETS',
       gamePlanSetLabel: 'SET ',
       gamePlanSinRecorte: 'No crop selected',
       gamePlanAttackTitle: 'HOW WE ATTACK THEM',
@@ -3492,6 +3495,7 @@ if('serviceWorker' in navigator){
     $('#btnAddOffSource').addEventListener('click', function(){ addSrcRow('off'); });
     $('#btnAddDefSource').addEventListener('click', function(){ addSrcRow('def'); });
     $('#btnAddGamePlanFuentes').addEventListener('click', function(){ addGamePlanConceptRow('gamePlanFuentesItems'); });
+    $('#btnAddGamePlanSet').addEventListener('click', addGamePlanSet);
     $('#btnAddGamePlanHowAttack').addEventListener('click', function(){ addGamePlanConceptRow('gamePlanHowAttackItems'); });
     $('#btnAddStartingFive').addEventListener('click', addStartingFive);
     // "Claves del partido" en 2 columnas Ataque/Defensa (ver 4.33 del HANDOFF): un input + botón
@@ -5996,7 +6000,9 @@ if('serviceWorker' in navigator){
   function ensureGamePlanSets(){
     var ref = currentRivalRef();
     if(!ref || state.gamePlanSeeding) return;
-    if(state.gamePlanSets.length >= 3) return;
+    // 4.88: ahora se pueden añadir sets (más de 3) y quitarlos: solo se siembran los 3 de partida
+    // cuando el rival no tiene NINGUNO (antes, al borrar uno se volvía a crear solo).
+    if(state.gamePlanSets.length > 0) return;
     var haveIndexes = {};
     state.gamePlanSets.forEach(function(s){ haveIndexes[s.orderIndex] = true; });
     var missing = [1, 2, 3].filter(function(i){ return !haveIndexes[i]; });
@@ -6012,6 +6018,38 @@ if('serviceWorker' in navigator){
       state.gamePlanSeeding = false;
       console.error('ensureGamePlanSets', err);
     });
+  }
+
+  // 4.88: añadir un set más (al final) e intercambiar el orden de dos sets vecinos.
+  function sortedGamePlanSets(){
+    return state.gamePlanSets.slice().sort(function(a,b){ return (a.orderIndex||0) - (b.orderIndex||0); });
+  }
+  function addGamePlanSet(){
+    var ref = currentRivalRef();
+    if(!ref) return;
+    var maxIdx = 0;
+    state.gamePlanSets.forEach(function(s){ maxIdx = Math.max(maxIdx, Number(s.orderIndex) || 0); });
+    ref.collection('gamePlanSets').add({orderIndex: maxIdx + 1, name: 'Set ' + (state.gamePlanSets.length + 1), notes: ''})
+      .catch(function(err){ showGamePlanDataError(err, 'añadir el set'); });
+  }
+  function moveGamePlanSet(id, dir){
+    var ref = currentRivalRef();
+    if(!ref) return;
+    var sets = sortedGamePlanSets();
+    var i = -1;
+    sets.forEach(function(s, k){ if(s.id === id) i = k; });
+    var j = i + dir;
+    if(i < 0 || j < 0 || j >= sets.length) return;
+    // Se renumera toda la lista 1..N con el intercambio hecho: así también se arreglan orderIndex
+    // repetidos o con huecos (sets duplicados de antes, sets borrados).
+    var t = sets[i]; sets[i] = sets[j]; sets[j] = t;
+    sets.forEach(function(s, k){
+      var want = k + 1;
+      if(Number(s.orderIndex) === want) return;
+      s.orderIndex = want;
+      ref.collection('gamePlanSets').doc(s.id).update({orderIndex: want}).catch(function(err){ showGamePlanDataError(err, 'reordenar los sets'); });
+    });
+    renderGamePlanSets();
   }
 
   function renderGamePlanSets(){
@@ -6032,7 +6070,7 @@ if('serviceWorker' in navigator){
     var currentPdfUpdatedAt = (state.offSystemsPdfMeta && state.offSystemsPdfMeta.updatedAt) || null;
 
     var focus = captureFocus(list);
-    list.innerHTML = sets.map(function(s){
+    list.innerHTML = sets.map(function(s, idx){
       var hasCrop = s.pdfPage != null && s.cropW != null;
       var isStale = hasCrop && s.pdfSourceUpdatedAt && currentPdfUpdatedAt && s.pdfSourceUpdatedAt !== currentPdfUpdatedAt;
       var thumbHtml = hasCrop ? '<span>Página ' + esc(s.pdfPage) + ' · recorte guardado</span>' : '<span>Sin recorte todavía.</span>';
@@ -6049,6 +6087,11 @@ if('serviceWorker' in navigator){
           // más arriba), no había manera de arreglarlo desde la app. Mismo patrón de "doble clic
           // para confirmar" que el resto de botones de borrar de esta página (ej. data-src-del).
           '<button type="button" class="btn-del" data-set-del title="Eliminar este set">Eliminar</button>' +
+          // 4.88: reordenar los sets (el orden es el del PDF/PowerPoint del Plan de Partido).
+          '<span class="set-move">' +
+            '<button type="button" class="btn-reorder" data-set-move="-1"' + (idx === 0 ? ' disabled' : '') + ' title="Mover antes">◀</button>' +
+            '<button type="button" class="btn-reorder" data-set-move="1"' + (idx === sets.length - 1 ? ' disabled' : '') + ' title="Mover después">▶</button>' +
+          '</span>' +
         '</div>' +
       '</div>';
     }).join('');
@@ -6084,6 +6127,12 @@ if('serviceWorker' in navigator){
         var ref = currentRivalRef();
         if(!ref) return;
         ref.collection('gamePlanSets').doc(id).delete().catch(function(err){ showGamePlanDataError(err, 'eliminar el set'); });
+      });
+    });
+    list.querySelectorAll('[data-set-move]').forEach(function(btn){
+      btn.addEventListener('click', function(){
+        var id = btn.closest('[data-set-id]').getAttribute('data-set-id');
+        moveGamePlanSet(id, Number(btn.getAttribute('data-set-move')));
       });
     });
     restoreFocus(list, focus);
@@ -6129,6 +6178,27 @@ if('serviceWorker' in navigator){
       out.width = Math.max(1, Math.round(sw)); out.height = Math.max(1, Math.round(sh));
       out.getContext('2d').drawImage(full, sx, sy, sw, sh, 0, 0, out.width, out.height);
       return {dataUrl: out.toDataURL('image/jpeg', 0.9), width: out.width, height: out.height};
+    });
+  }
+
+  // 4.89: para la página de sets (imágenes grandes) se renderiza SOLO el trozo recortado, a la escala
+  // que haga falta para que salga con ~`targetW` px de ancho (antes: página entera a escala 3, y los
+  // recortes pequeños quedaban con ~400 px, borrosos al ampliarlos). El lienzo nunca pasa de 4000 px de
+  // lado ni de ~12 Mpx (límite de Safari en iPad/iPhone).
+  function renderCropOnly(page, fx, fy, fw, fh, targetW){
+    var base = page.getViewport({scale: 1});
+    var scale = targetW / Math.max(1, fw * base.width);
+    scale = Math.max(3, Math.min(12, scale));
+    var cw = fw * base.width * scale, chh = fh * base.height * scale;
+    var lim = Math.min(4000 / Math.max(cw, chh), Math.sqrt(12e6 / Math.max(1, cw * chh)), 1);
+    scale *= lim;
+    var viewport = page.getViewport({scale: scale, offsetX: -fx * base.width * scale, offsetY: -fy * base.height * scale});
+    var out = document.createElement('canvas');
+    out.width = Math.max(1, Math.round(fw * base.width * scale)); out.height = Math.max(1, Math.round(fh * base.height * scale));
+    var ctx = out.getContext('2d');
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, out.width, out.height);
+    return page.render({canvasContext: ctx, viewport: viewport}).promise.then(function(){
+      return {dataUrl: out.toDataURL('image/jpeg', 0.92), width: out.width, height: out.height};
     });
   }
 
@@ -6367,7 +6437,7 @@ if('serviceWorker' in navigator){
           var pageNum = Math.min(Math.max(1, s.pdfPage), pdfDoc.numPages);
           return pdfDoc.getPage(pageNum);
         }).then(function(page){
-          return renderCroppedPageToDataUrl(page, s.cropX, s.cropY, s.cropW, s.cropH, 3);
+          return renderCropOnly(page, s.cropX, s.cropY, s.cropW, s.cropH, 2200);
         }).catch(function(err){
           console.error('crop set image for export', err);
           return null;
@@ -6408,6 +6478,10 @@ if('serviceWorker' in navigator){
       });
     }
 
+    // 4.89: notas de conceptos y de jugadoras alineadas a la IZQUIERDA (como el PDF "v2" de Leganés que
+    // pidió Marta: con letra grande en columnas estrechas el justificado dejaba huecos feos).
+    function putL(arr, x, y, lh){ arr.forEach(function(o, i){ doc.text(o.t, x, y + i*lh); }); }
+
     function roundRect(x,y,w,h,r,color){
       doc.setFillColor.apply(doc, color);
       doc.roundedRect(x, y, w, h, r, r, 'F');
@@ -6433,7 +6507,7 @@ if('serviceWorker' in navigator){
         doc.setTextColor(255,255,255); doc.setFont('helvetica','bold'); doc.setFontSize(14);
         doc.text(text, x+3, y+6.3);
       }
-      return y+9+4;
+      return y+9+2.5; // 4.94: menos hueco banda → subtítulo (antes +4)
     }
     function subLabel(x, y, text, color, draw, fontSize){
       var fs = fontSize || 9.5;
@@ -6500,8 +6574,10 @@ if('serviceWorker' in navigator){
 
     // Columna izquierda (defensa) más ancha que la derecha (ataque) — a petición de Marta, porque
     // la defensa (fuentes de generación + 3 sets) suele llevar mucho más contenido.
-    var colGap = 8;
-    var colWL = fullW*0.6 - colGap/2, colWR = fullW*0.4 - colGap/2;
+    var colGap = 6; // 4.90: mismo hueco que las claves
+    // 4.89 (PDF "v2" de Leganés): los sets van en su propia página, así que el bloque de defensa ya
+    // no los lleva y el de ataque (el que más texto tiene) pasa a ser el más ancho.
+    var colWL = fullW*0.5 - colGap/2, colWR = fullW*0.5 - colGap/2; // 4.90: igualados a OUR DEFENSE / OUR OFFENSE
     var colXL = margin, colXR = margin + colWL + colGap;
 
     // ---------------------------------------------------------------------
@@ -6628,7 +6704,7 @@ if('serviceWorker' in navigator){
           var nLines = wrapJ(item.notes, w);
           if(draw){
             doc.setTextColor.apply(doc, dim);
-            putJ(nLines, x, y + nlh*0.8, nlh, w);
+            putL(nLines, x, y + nlh*0.8, nlh);
           }
           y += nLines.length*nlh;
         }
@@ -6639,7 +6715,7 @@ if('serviceWorker' in navigator){
           var sLines = wrapJ(L.gamePlanSystemsPrefixDef + item.systems, w);
           if(draw){
             doc.setTextColor.apply(doc, dim);
-            putJ(sLines, x, y + nlh*0.8, nlh, w);
+            putL(sLines, x, y + nlh*0.8, nlh);
           }
           y += sLines.length*nlh;
         }
@@ -6715,10 +6791,11 @@ if('serviceWorker' in navigator){
       // 4.75: las jugadoras a atacar van en una REJILLA de 2 columnas (como en el ejemplo de
       // Marta), por filas: cada fila mide lo que mida su tarjeta más alta.
       var effScale = scale * attackShrink, effSpc = spc * attackShrink;
-      var pf = Math.max(6.4, 8.2*effScale), pillH = 4.8*effScale, pillGap = 1.1*effScale;
-      var nf = 8.2*BODY_BOOST*effScale, nlh = 3.6*BODY_BOOST*effScale;
+      // 4.91: notas de jugadora al mismo tamaño que las de los conceptos (10 * BODY_BOOST).
+      var pf = Math.max(6.4, 9.0*effScale), pillH = 5.2*effScale, pillGap = 1.2*effScale;
+      var nf = 10.0*BODY_BOOST*effScale, nlh = 4.46*BODY_BOOST*effScale;
       var gap = 2.4*effSpc;
-      var cGap = 5.4, cW = (w - cGap) / 2;
+      var cGap = 4, cW = (w - 2*cGap) / 3; // 4.89: 3 jugadoras por fila
       function card(item, cx, cy, draw2){
         var y = cy;
         var label = (item.player.number != null && item.player.number !== '' ? item.player.number + ' ' : '') + (fullName(item.player) || L.noName);
@@ -6736,7 +6813,7 @@ if('serviceWorker' in navigator){
           var nLines = wrapJ(item.notes, cW);
           if(draw2){
             doc.setTextColor.apply(doc, dim);
-            putJ(nLines, cx, y + nlh*0.8, nlh, cW);
+            putL(nLines, cx, y + nlh*0.8, nlh);
           }
           y += nLines.length*nlh;
         }
@@ -6745,21 +6822,21 @@ if('serviceWorker' in navigator){
           var sLines = wrapJ(L.gamePlanAttackSystemsPrefix + item.systems, cW);
           if(draw2){
             doc.setTextColor.apply(doc, dim);
-            putJ(sLines, cx, y + nlh*0.8, nlh, cW);
+            putL(sLines, cx, y + nlh*0.8, nlh);
           }
           y += sLines.length*nlh;
         }
         return y - cy;
       }
       var y = y0;
-      for(var ai = 0; ai < attackJoined.length; ai += 2){
-        var a1 = attackJoined[ai], a2 = attackJoined[ai+1];
-        var h1 = card(a1, x0, y, false), h2 = a2 ? card(a2, x0 + cW + cGap, y, false) : 0;
-        if(draw){
-          card(a1, x0, y, true);
-          if(a2) card(a2, x0 + cW + cGap, y, true);
+      for(var ai = 0; ai < attackJoined.length; ai += 3){
+        var rowHp = 0;
+        for(var aj = 0; aj < 3 && attackJoined[ai+aj]; aj++){
+          var cxp = x0 + aj*(cW + cGap);
+          rowHp = Math.max(rowHp, card(attackJoined[ai+aj], cxp, y, false));
+          if(draw) card(attackJoined[ai+aj], cxp, y, true);
         }
-        y += Math.max(h1, h2) + gap;
+        y += rowHp + gap;
       }
       return y;
     }
@@ -6767,56 +6844,104 @@ if('serviceWorker' in navigator){
     // "Sus fuentes de generación" y "Nuestros 3 sets" en 2 columnas EN PARALELO (no una debajo de
     // la otra) — pedido de Marta tras ver el primer PDF: apiladas dejaban demasiado hueco en
     // blanco y hacían el documento mucho más largo de lo necesario.
-    function layoutLeftColumn(y0, scale, spc, draw, images){
+    // 4.89: "Sus fuentes de generación" ocupa todo el bloque de defensa, en 2 columnas (los sets
+    // van ahora en su propia página, ver drawSetsPage).
+    function layoutLeftColumn(y0, scale, spc, draw){
       var y = sectionLabel(colXL, y0, colWL, L.gamePlanDefendTitle, darkAccent, draw);
-      // 4.81: fuentes más anchas (58 %) y sets más estrechos (42 %), con menos hueco entre ambas.
-      var subGap = 4;
-      var srcColW = (colWL - subGap) * 0.58, subColW = (colWL - subGap) - srcColW;
-      var xFuentes = colXL, xSets = colXL + srcColW + subGap;
-      // "Sus fuentes de generación" -- equivalente a "THEIR SCORING SOURCES" en el PowerPoint.
-      var yF = subLabel(xFuentes, y+2, L.gamePlanFuentesTitle, darkAccent, draw, 10.5);
-      yF = layoutConceptList(xFuentes, yF, srcColW, scale, spc, draw, fuentesItems, L.gamePlanFuentesEmpty, darkAccent, 10.5, 10.0);
-      var yS = subLabel(xSets, y+2, L.gamePlanSetsTitle, darkAccent, draw, 9.5);
-      // 4.75: reparto de los sets -- primero la columna derecha mientras quepan; los que no caben
-      // pasan al hueco bajo "Sus fuentes de generación" (columna izquierda).
-      var yLeftSets = yF + 2;
-      setsSorted.forEach(function(st, i){
-        var img = images && images[i];
-        var g = setGeometry(st, img, subColW, scale, spc);
-        if(yS + g.total <= bottomLimit + 0.5 || yLeftSets >= bottomLimit){
-          if(draw) drawSet(xSets, yS, subColW, st, img, g, scale, spc);
-          yS += g.total;
-        } else {
-          var gL = setGeometry(st, img, srcColW, scale, spc);
-          if(draw) drawSet(xFuentes, yLeftSets, srcColW, st, img, gL, scale, spc);
-          yLeftSets += gL.total;
-        }
-      });
-      return Math.max(yLeftSets > yF + 2 ? yLeftSets : yF, yS);
+      var subGap = 3, subColW = (colWL - subGap) / 2;
+      var yF = subLabel(colXL, y+2, L.gamePlanFuentesTitle, darkAccent, draw, 12);
+      var items = fuentesItems;
+      if(!items.length) return layoutConceptList(colXL, yF, colWL, scale, spc, draw, items, L.gamePlanFuentesEmpty, darkAccent, 10.5, 10.0);
+      var heights = items.map(function(it){ return layoutConceptList(0, 0, subColW, scale, spc, false, [it], '', darkAccent, 10.5, 10.0); });
+      var totalH = heights.reduce(function(a, b){ return a + b; }, 0), acc = 0, cut = items.length;
+      for(var k = 0; k < items.length; k++){
+        if(k > 0 && acc + heights[k] / 2 > totalH / 2){ cut = k; break; }
+        acc += heights[k];
+      }
+      var y1 = layoutConceptList(colXL, yF, subColW, scale, spc, draw, items.slice(0, cut), '', darkAccent, 10.5, 10.0);
+      var y2 = items.length > cut ? layoutConceptList(colXL + subColW + subGap, yF, subColW, scale, spc, draw, items.slice(cut), '', darkAccent, 10.5, 10.0) : yF;
+      return whoSide === 'l' ? layoutWho(colXL, Math.max(y1, y2), colWL, scale, spc, draw) : Math.max(y1, y2);
+    }
+
+    // 4.89: página propia para los sets (PDF "v2" de Leganés): misma cabecera, banda "SUS SETS" y los
+    // recortes en 2 columnas (la primera mitad a la izquierda, el resto a la derecha), cada uno con
+    // su marco y sus notas, todo lo grandes que quepan.
+    function drawSetsPage(images, logoPlate){
+      var idx = [];
+      setsSorted.forEach(function(st, i){ if((images && images[i]) || (st.notes && st.notes.trim())) idx.push(i); });
+      if(!idx.length) return;
+      doc.addPage();
+      drawHeader(logoPlate);
+      var top = sectionLabel(margin, 30, fullW, L.gamePlanSetsTitle, darkAccent, true) - 1;
+      var bottom = pageH - 6, gx = 5, gy = 4, pad = 2.5;
+      var nCols = idx.length === 1 ? 1 : 2;
+      var colW = (fullW - gx*(nCols - 1)) / nCols;
+      var perCol = Math.ceil(idx.length / nCols);
+      var notesFont = 9.5, notesLH = 4.3;
+      for(var c = 0; c < nCols; c++){
+        var mine = idx.slice(c*perCol, (c+1)*perCol);
+        if(!mine.length) continue;
+        var x0 = margin + c*(colW + gx), innerW = colW - pad*2;
+        var cells = mine.map(function(i){
+          var img = images && images[i], st = setsSorted[i];
+          doc.setFont('helvetica','normal'); doc.setFontSize(notesFont);
+          var nl = st.notes && st.notes.trim() ? doc.splitTextToSize(st.notes, innerW) : [];
+          var aspect = img && img.width && img.height ? img.width / img.height : 0;
+          return { img: img, nl: nl, aspect: aspect, notesH: nl.length ? nl.length*notesLH + 2 : 0 };
+        });
+        // Alto natural de cada imagen a todo el ancho; si no caben todas, se reducen en la misma proporción.
+        var fixedH = 0, imgNat = 0;
+        cells.forEach(function(ce){ fixedH += pad*2 + ce.notesH; imgNat += ce.aspect ? innerW / ce.aspect : 0; });
+        var availImg = bottom - top - gy*(cells.length - 1) - fixedH;
+        var k = imgNat > 0 ? Math.min(1, availImg / imgNat) : 1;
+        var y = top;
+        cells.forEach(function(ce){
+          var ih = ce.aspect ? innerW / ce.aspect * k : 0, iw = ce.aspect ? ih * ce.aspect : 0;
+          var ch = pad*2 + ih + ce.notesH;
+          doc.setDrawColor(220,222,228); doc.setLineWidth(0.25);
+          doc.roundedRect(x0, y, colW, ch, 1.5, 1.5, 'S');
+          if(ce.img){
+            try{ doc.addImage(ce.img.dataUrl, 'JPEG', x0 + (colW - iw)/2, y + pad, iw, ih); }
+            catch(e){ console.error('addImage set page', e); }
+          }
+          if(ce.nl.length){
+            doc.setFont('helvetica','normal'); doc.setFontSize(notesFont); doc.setTextColor.apply(doc, dim);
+            putL(ce.nl.map(function(t){ return {t: t}; }), x0 + pad, y + pad + ih + 2 + notesLH*0.8, notesLH);
+          }
+          y += ch + gy;
+        });
+      }
     }
 
     // 4.75: "Cómo atacarlas" en DOS columnas y "A quién atacar" DEBAJO, en rejilla de 2 columnas
     // (como en el ejemplo de Marta) -- antes iban una junto a la otra.
     function layoutRightColumn(y0, scale, spc, draw){
       var y = sectionLabel(colXR, y0, colWR, L.gamePlanAttackTitle, good, draw);
-      var subGap = 5.4, subColW = (colWR - subGap) / 2;
+      var subGap = 3, subColW = (colWR - subGap) / 2; // 4.92: 3 mm
       var xCol2 = colXR + subColW + subGap;
-      var yA = subLabel(colXR, y+2, L.gamePlanHowAttackTitle, good, draw, 9.5);
+      var yA = subLabel(colXR, y+2, L.gamePlanHowAttackTitle, good, draw, 12);
       var conceptCol = shadeColor(good, 0.15);
       var items = howAttackItems;
-      var heights = items.map(function(it){ return layoutConceptList(0, 0, subColW, scale, spc, false, [it], '', conceptCol, 9.0, 8.3); });
+      var heights = items.map(function(it){ return layoutConceptList(0, 0, subColW, scale, spc, false, [it], '', conceptCol, 10.5, 10.0); });
       var totalH = heights.reduce(function(a, b){ return a + b; }, 0), acc = 0, cut = items.length;
       for(var k = 0; k < items.length; k++){
         if(k > 0 && acc + heights[k] / 2 > totalH / 2){ cut = k; break; }
         acc += heights[k];
       }
-      var yA1 = layoutConceptList(colXR, yA, subColW, scale, spc, draw, items.slice(0, cut), L.gamePlanHowAttackEmpty, conceptCol, 9.0, 8.3);
-      var yA2 = items.length > cut ? layoutConceptList(xCol2, yA, subColW, scale, spc, draw, items.slice(cut), '', conceptCol, 9.0, 8.3) : yA;
-      var yQ = subLabel(colXR, Math.max(yA1, yA2) + 4.5, L.gamePlanWhoAttackTitle, good, draw, 9.5);
+      var yA1 = layoutConceptList(colXR, yA, subColW, scale, spc, draw, items.slice(0, cut), L.gamePlanHowAttackEmpty, conceptCol, 10.5, 10.0);
+      var yA2 = items.length > cut ? layoutConceptList(xCol2, yA, subColW, scale, spc, draw, items.slice(cut), '', conceptCol, 10.5, 10.0) : yA;
+      var yEndA = Math.max(yA1, yA2);
+      return whoSide === 'r' ? layoutWho(colXR, yEndA, colWR, scale, spc, draw) : yEndA;
+    }
+    // 4.92: "A quién atacar" va debajo de "Cómo atacarlas" o, si así cabe mejor, debajo de "Sus fuentes
+    // de generación" (Marta: "utiliza el espacio y coloca los apartados en función para rellenar hueco").
+    var whoSide = 'r';
+    function layoutWho(x, yAfter, w, scale, spc, draw){
+      var yQ = subLabel(x, yAfter + 3.5, L.gamePlanWhoAttackTitle, good, draw, 12);
       if(attackNote && attackNote.trim()){
-        yQ = layoutParagraph(colXR, yQ+1, colWR, scale, spc, draw, attackNote, '');
+        yQ = layoutParagraph(x, yQ+1, w, scale, spc, draw, attackNote, '');
       }
-      return layoutAttackPlayers(colXR, yQ+1, colWR, scale, spc, draw);
+      return layoutAttackPlayers(x, yQ+1, w, scale, spc, draw);
     }
 
     var startY = 31; // 4.82: 33 -> 31 (4.75: cabecera de 24mm; 4.77: +5mm para que "OUR DEFENSE/OFFENSE" no toque la cabecera
@@ -6835,9 +6960,16 @@ if('serviceWorker' in navigator){
       m = m || growMult;
       var yAfterClaves = layoutClaves(startY, scale * m.c, spc, false);
       var yTop = yAfterClaves + 3;
-      var leftEnd = layoutLeftColumn(yTop, scale * m.l, spc, false, setImages);
-      var rightEnd = layoutRightColumn(yTop, scale * m.r, spc, false);
-      return {left: leftEnd, right: rightEnd};
+      // 4.92: se prueban las dos posiciones de "A quién atacar" y se queda la que deja la página más corta.
+      var best = null;
+      ['r'].forEach(function(side){ // 4.93: Marta prefiere "A quién atacar" siempre bajo "Cómo atacarlas"
+        whoSide = side;
+        var le = layoutLeftColumn(yTop, scale * m.l, spc, false);
+        var re = layoutRightColumn(yTop, scale * m.r, spc, false);
+        if(!best || Math.max(le, re) < Math.max(best.left, best.right) - 0.5) best = {left: le, right: re, side: side};
+      });
+      whoSide = best.side;
+      return {left: best.left, right: best.right};
     }
     function totalHeight(scale, spc){
       var ends = measureEnds(scale, spc);
@@ -6907,28 +7039,54 @@ if('serviceWorker' in navigator){
       // cuadros de texto". Los 3 bloques crecen POR SEPARADO y por turnos (de 0,03 en 0,03) mientras
       // su parte siga cabiendo con 2 mm de margen; la derecha, normalmente más corta, ya no se queda
       // con letra pequeña y un hueco en blanco debajo.
-      var GROW_CAP = { c: 1.4, l: 1.4, r: 1.3 };
+      var GROW_CAP = { c: 1.4, l: 1.4, r: 1.4 };
       for(var iterGr = 0; iterGr < 40; iterGr++){
         var grewAny = false;
-        ['c', 'l', 'r'].forEach(function(k){
-          if(growMult[k] >= GROW_CAP[k]) return;
-          var prevM = growMult[k];
-          growMult[k] = Math.min(GROW_CAP[k], prevM + 0.03);
+        // 4.91: defensa y ataque crecen JUNTOS ('b' = l y r a la vez): misma letra en los dos bloques.
+        ['b', 'c'].forEach(function(k){
+          var keys = k === 'b' ? ['l', 'r'] : ['c'];
+          if(growMult[keys[0]] >= GROW_CAP[keys[0]]) return;
+          var prev = keys.map(function(q){ return growMult[q]; });
+          keys.forEach(function(q){ growMult[q] = Math.min(GROW_CAP[q], growMult[q] + 0.03); });
           var eg = measureEnds(scale, spc, growMult);
           var limG = bottomLimit - 2;
-          var okG = k === 'r' ? eg.right <= limG : (k === 'l' ? eg.left <= limG : Math.max(eg.left, eg.right) <= limG);
-          if(!okG){ growMult[k] = prevM; } else { grewAny = true; }
+          if(Math.max(eg.left, eg.right) > limG){ keys.forEach(function(q, qi){ growMult[q] = prev[qi]; }); } else { grewAny = true; }
         });
         if(!grewAny) break;
       }
 
+      // 4.92 (Marta: "a 10 el texto y a partir de eso todo en consecuencia"): suelo FIJO de 10 pt para
+      // el texto de defensa/ataque (notas) y las claves; títulos de concepto y nombres escalan igual.
+      // El estimador de líneas es pesimista, así que este suelo manda aunque la medición diga que va justo.
+      var TEXT_MIN_F = 10 / (10.0 * BODY_BOOST), CLAVES_MIN_F = 10 / (9.5 * BODY_BOOST);
+      if(scale * growMult.l < TEXT_MIN_F){ growMult.l = growMult.r = TEXT_MIN_F / scale; }
+      if(scale * growMult.c < CLAVES_MIN_F){ growMult.c = CLAVES_MIN_F / scale; }
+      attackShrink = 1;
+      for(var iterSp = 0; iterSp < 30; iterSp++){
+        var eSp = measureEnds(scale, spc, growMult);
+        if(Math.max(eSp.left, eSp.right) <= bottomLimit || spc <= 0.2) break;
+        spc = Math.max(0.2, spc - 0.04);
+      }
+      // Red de seguridad: solo si ni con los huecos al mínimo cabe (plan muy cargado), la letra baja
+      // del suelo de 10 pt, poco a poco y como mucho hasta 8,5 pt, antes que cortar texto.
+      var FL_TOL = typeof MM === 'number' ? 3 * MM : 3; // el estimador de líneas sobrestima ~3 mm
+      for(var iterFl = 0; iterFl < 12; iterFl++){
+        var eFl = measureEnds(scale, spc, growMult);
+        if(Math.max(eFl.left, eFl.right) <= bottomLimit + FL_TOL || scale * growMult.l <= TEXT_MIN_F * 1.0001) break; // 4.94: Marta quiere 10 pt fijos (antes bajaba hasta 8,5)
+        growMult.l *= 0.98; growMult.r *= 0.98; growMult.c *= 0.98;
+      }
+      
       // ---- Pasada real de dibujo, ya con `scale`/`spc` definitivos ----
       var yAfterClaves = layoutClaves(startY, scale * growMult.c, spc, true);
       var yTop = yAfterClaves + 3;
-      layoutLeftColumn(yTop, scale * growMult.l, spc, true, setImages);
+      measureEnds(scale, spc, growMult); // fija whoSide para la pasada de dibujo
+      layoutLeftColumn(yTop, scale * growMult.l, spc, true);
       layoutRightColumn(yTop, scale * growMult.r, spc, true);
 
-      // ---- Página 2: informe de jugadoras de Scout Individual, reutilizado tal cual ----
+      // ---- 4.89: página 2 = los sets, grandes ----
+      drawSetsPage(setImages, pre[1]);
+
+      // ---- Página siguiente: informe de jugadoras de Scout Individual, reutilizado tal cual ----
       doc.addPage();
       drawPlayerFacingReport(doc, rival, rosterJoined, lang, competition);
 
@@ -7245,7 +7403,7 @@ if('serviceWorker' in navigator){
     // medirlo de verdad -- pero con el mismo criterio en mm que el PDF, la proporción y posición
     // de cada elemento coincide.
     function sectionBanner(slide, x, w, yPos, text, colorHex, draw){
-      var bannerH = 9 * MM, gapAfter = 4 * MM;
+      var bannerH = 9 * MM, gapAfter = 1.5 * MM; // 4.94: menos hueco banda → subtítulo
       if(draw !== false){
         slide.addShape('roundRect', { x: x, y: yPos, w: w, h: bannerH, rectRadius: 0.06, fill: {color: colorHex}, line: {type: 'none'} });
         slide.addText(text, {
@@ -7320,7 +7478,7 @@ if('serviceWorker' in navigator){
         if(item.notes){
           var nLines = estPptxLines(item.notes, w, nf);
           var nh = nLines * nlh;
-          if(draw !== false){ slide.addText(item.notes, { x: x, y: y, w: w, h: nh, fontFace: 'Arial', fontSize: nf, color: DIM, align: 'justify', valign: 'top', margin: 0, isTextBox: true }); }
+          if(draw !== false){ slide.addText(item.notes, { x: x, y: y, w: w, h: nh, fontFace: 'Arial', fontSize: nf, color: DIM, align: 'left', valign: 'top', margin: 0, isTextBox: true }); }
           y += nh;
         }
         // "Sistemas para explotarlo" (solo en Cómo atacarlas, ver 4.43 del HANDOFF).
@@ -7328,7 +7486,7 @@ if('serviceWorker' in navigator){
           var sysText = L.gamePlanSystemsPrefixDef + item.systems;
           var sysLines = estPptxLines(sysText, w, nf);
           var sysH = sysLines * nlh;
-          if(draw !== false){ slide.addText(sysText, { x: x, y: y, w: w, h: sysH, fontFace: 'Arial', fontSize: nf, italic: true, color: DIM, align: 'justify', valign: 'top', margin: 0, isTextBox: true }); }
+          if(draw !== false){ slide.addText(sysText, { x: x, y: y, w: w, h: sysH, fontFace: 'Arial', fontSize: nf, italic: true, color: DIM, align: 'left', valign: 'top', margin: 0, isTextBox: true }); }
           y += sysH;
         }
         y += gap;
@@ -7396,10 +7554,11 @@ if('serviceWorker' in navigator){
       // Marta), por filas: cada fila mide lo que mida su tarjeta más alta. `attackShrink` (4.58)
       // sigue aprentando la lista si hace falta.
       var effScale = scale * attackShrink, effSpc = spc * attackShrink;
-      var pf = Math.max(6.4, 8.2 * effScale), pillH = 4.8 * effScale * MM, pillGap = 1.1 * effScale * MM;
-      var nf = 8.2 * BODY_BOOST * effScale, nlh = 3.6 * BODY_BOOST * effScale * MM;
+      // 4.91: notas de jugadora al mismo tamaño que las de los conceptos (10 * BODY_BOOST).
+      var pf = Math.max(6.4, 9.0 * effScale), pillH = 5.2 * effScale * MM, pillGap = 1.2 * effScale * MM;
+      var nf = 10.0 * BODY_BOOST * effScale, nlh = 4.46 * BODY_BOOST * effScale * MM;
       var gap = 2.4 * effSpc * MM;
-      var cGap = 5.4 * MM, cW = (w - cGap) / 2;
+      var cGap = 4 * MM, cW = (w - 2 * cGap) / 3; // 4.89: 3 jugadoras por fila
       function card(item, cx, cy, draw2){
         var y = cy;
         var label = (item.player.number != null && item.player.number !== '' ? item.player.number + '  ' : '') + (fullName(item.player) || L.noName);
@@ -7412,27 +7571,27 @@ if('serviceWorker' in navigator){
         }
         y += pillH + pillGap;
         if(item.notes){
-          var nh = estPptxLines(item.notes, cW, nf) * nlh;
-          if(draw2){ slide.addText(item.notes, { x: cx, y: y, w: cW, h: nh, fontFace: 'Arial', fontSize: nf, color: DIM, align: 'justify', valign: 'top', margin: 0, isTextBox: true }); }
+          var nh = estPptxLines(item.notes, cW * 0.9, nf) * nlh;
+          if(draw2){ slide.addText(item.notes, { x: cx, y: y, w: cW, h: nh, fontFace: 'Arial', fontSize: nf, color: DIM, align: 'left', valign: 'top', margin: 0, isTextBox: true }); }
           y += nh;
         }
         if(item.systems){
           var sysText = L.gamePlanAttackSystemsPrefix + item.systems;
-          var sh = estPptxLines(sysText, cW, nf) * nlh;
-          if(draw2){ slide.addText(sysText, { x: cx, y: y, w: cW, h: sh, fontFace: 'Arial', fontSize: nf, italic: true, color: DIM, align: 'justify', valign: 'top', margin: 0, isTextBox: true }); }
+          var sh = estPptxLines(sysText, cW * 0.9, nf) * nlh;
+          if(draw2){ slide.addText(sysText, { x: cx, y: y, w: cW, h: sh, fontFace: 'Arial', fontSize: nf, italic: true, color: DIM, align: 'left', valign: 'top', margin: 0, isTextBox: true }); }
           y += sh;
         }
         return y - cy;
       }
       var y = y0;
-      for(var i = 0; i < content.attackJoined.length; i += 2){
-        var a1 = content.attackJoined[i], a2 = content.attackJoined[i + 1];
-        var h1 = card(a1, x, y, false), h2 = a2 ? card(a2, x + cW + cGap, y, false) : 0;
-        if(draw !== false){
-          card(a1, x, y, true);
-          if(a2) card(a2, x + cW + cGap, y, true);
+      for(var i = 0; i < content.attackJoined.length; i += 3){
+        var rowH3 = 0;
+        for(var j = 0; j < 3 && content.attackJoined[i + j]; j++){
+          var cx3 = x + j * (cW + cGap);
+          rowH3 = Math.max(rowH3, card(content.attackJoined[i + j], cx3, y, false));
+          if(draw !== false) card(content.attackJoined[i + j], cx3, y, true);
         }
-        y += Math.max(h1, h2) + gap;
+        y += rowH3 + gap;
       }
       return y;
     }
@@ -7440,7 +7599,7 @@ if('serviceWorker' in navigator){
     // Equivalentes de `layoutClaves`/`layoutLeftColumn`/`layoutRightColumn` del PDF -- misma
     // composición y mismo orden, con `draw=false` para la pasada de MEDICIÓN (sin `slide`, no hace
     // falta) y `draw=true` para la pasada real (con el `scale`/`spc` ya definitivos).
-    var colGap = 8 * MM, colWL = fullW * 0.6 - colGap / 2, colWR = fullW * 0.4 - colGap / 2;
+    var colGap = 6 * MM, colWL = fullW * 0.5 - colGap / 2, colWR = fullW * 0.5 - colGap / 2; // 4.90: igualados a OUR DEFENSE / OUR OFFENSE
     var colXL = MARGIN, colXR = MARGIN + colWL + colGap;
 
     function layoutClaves(slide, y0, scale, spc, draw){
@@ -7460,68 +7619,94 @@ if('serviceWorker' in navigator){
       var yR = claveColumn(slide, clavesXR, clavesColW, attackList, yTop, L.gamePlanClavesEmpty, scale, spc, draw);
       return Math.max(yL, yR);
     }
-    function layoutLeftColumn(slide, y0, scale, spc, draw, images){
+    // 4.89: "Sus fuentes de generación" ocupa todo el bloque de defensa en 2 columnas; los sets van
+    // en su propia diapositiva (drawSetsSlide), como en el PDF "v2" de Leganés.
+    function layoutLeftColumn(slide, y0, scale, spc, draw){
       var y = sectionBanner(slide, colXL, colWL, y0, L.gamePlanDefendTitle, DARK, draw);
-      // 4.81: "Sus fuentes de generación" más ancha (58 %) y la columna de sets más estrecha (42 %), y
-      // menos hueco entre ambas -- los sets ya no flotan con aire a los lados, y el texto gana sitio.
-      // PRUEBA (no activa por defecto): "Sus fuentes de generación" en 2 columnas (SOURCES_2COL).
-      var subGap = 4 * MM, srcColW = (colWL - subGap) * (SOURCES_2COL ? 0.68 : 0.58), subColW = (colWL - subGap) - srcColW;
-      var xFuentes = colXL, xSets = colXL + srcColW + subGap;
-      var yF = subLabel(slide, xFuentes, srcColW, L.gamePlanFuentesTitle, DARK, y + 2 * MM, 10.5, draw);
-      if(SOURCES_2COL){
-        var sc2W = (srcColW - subGap) / 2, sx2 = xFuentes + sc2W + subGap;
-        var sItems = content.fuentesItems;
-        var sH = sItems.map(function(it){ return conceptList(null, 0, sc2W, [it], 0, DARK, '', 10.5, 10.0, scale, spc, false); });
-        var sTot = sH.reduce(function(a, b){ return a + b; }, 0), sAcc = 0, sCut = sItems.length;
-        for(var sk = 0; sk < sItems.length; sk++){
-          if(sk > 0 && sAcc + sH[sk] / 2 > sTot / 2){ sCut = sk; break; }
-          sAcc += sH[sk];
-        }
-        var yF1 = conceptList(slide, xFuentes, sc2W, sItems.slice(0, sCut), yF, DARK, L.gamePlanFuentesEmpty, 10.5, 10.0, scale, spc, draw);
-        var yF2 = sItems.length > sCut ? conceptList(slide, sx2, sc2W, sItems.slice(sCut), yF, DARK, '', 10.5, 10.0, scale, spc, draw) : yF;
-        yF = Math.max(yF1, yF2);
-      } else {
-        yF = conceptList(slide, xFuentes, srcColW, content.fuentesItems, yF, DARK, L.gamePlanFuentesEmpty, 10.5, 10.0, scale, spc, draw);
+      var subGap = 3 * MM, sc2W = (colWL - subGap) / 2, sx2 = colXL + sc2W + subGap;
+      var yF = subLabel(slide, colXL, colWL, L.gamePlanFuentesTitle, DARK, y + 0.5 * MM, 12, draw);
+      var sItems = content.fuentesItems;
+      if(!sItems.length) return conceptList(slide, colXL, colWL, sItems, yF, DARK, L.gamePlanFuentesEmpty, 10.5, 10.0, scale, spc, draw);
+      var sH = sItems.map(function(it){ return conceptList(null, 0, sc2W, [it], 0, DARK, '', 10.5, 10.0, scale, spc, false); });
+      var sTot = sH.reduce(function(a, b){ return a + b; }, 0), sAcc = 0, sCut = sItems.length;
+      for(var sk = 0; sk < sItems.length; sk++){
+        if(sk > 0 && sAcc + sH[sk] / 2 > sTot / 2){ sCut = sk; break; }
+        sAcc += sH[sk];
       }
-      var yS = subLabel(slide, xSets, subColW, L.gamePlanSetsTitle, DARK, y + 2 * MM, 9.5, draw);
-      // 4.75: reparto de los sets -- primero la columna derecha mientras quepan; los que no caben
-      // pasan al hueco bajo "Sus fuentes de generación" (columna izquierda).
-      var yLeftSets = yF + 2 * MM;
-      content.setsSorted.forEach(function(st, i){
-        var img = images && images[i];
-        var g = setGeometry(st, img, subColW, scale, spc);
-        if(yS + g.total <= bottomLimit + 0.5 * MM || yLeftSets >= bottomLimit){
-          if(draw !== false) drawSet(slide, xSets, yS, subColW, st, img, g, spc);
-          yS += g.total;
-        } else {
-          var gL = setGeometry(st, img, srcColW, scale, spc);
-          if(draw !== false) drawSet(slide, xFuentes, yLeftSets, srcColW, st, img, gL, spc);
-          yLeftSets += gL.total;
-        }
-      });
-      return Math.max(yLeftSets > yF + 2 * MM ? yLeftSets : yF, yS);
+      var yF1 = conceptList(slide, colXL, sc2W, sItems.slice(0, sCut), yF, DARK, '', 10.5, 10.0, scale, spc, draw);
+      var yF2 = sItems.length > sCut ? conceptList(slide, sx2, sc2W, sItems.slice(sCut), yF, DARK, '', 10.5, 10.0, scale, spc, draw) : yF;
+      return whoSide === 'l' ? layoutWho(slide, colXL, Math.max(yF1, yF2), colWL, scale, spc, draw) : Math.max(yF1, yF2);
+    }
+    // 4.89: diapositiva de sets (misma maqueta que drawSetsPage del PDF).
+    function drawSetsSlide(images){
+      var idx = [];
+      content.setsSorted.forEach(function(st, i){ if((images && images[i]) || (st.notes && st.notes.trim())) idx.push(i); });
+      if(!idx.length) return;
+      var sl = pptx.addSlide();
+      sl.background = { color: WHITE };
+      pageHeader(sl, L.gamePlanPdfTitle);
+      var top = sectionBanner(sl, MARGIN, fullW, 30 * MM, L.gamePlanSetsTitle, DARK, true) - 1 * MM;
+      var bottom = PAGE_H - 6 * MM, gx = 5 * MM, gy = 4 * MM, pad = 2.5 * MM;
+      var nCols = idx.length === 1 ? 1 : 2;
+      var colW = (fullW - gx * (nCols - 1)) / nCols, perCol = Math.ceil(idx.length / nCols);
+      var notesFont = 9.5, notesLH = 4.3 * MM;
+      for(var c = 0; c < nCols; c++){
+        var mine = idx.slice(c * perCol, (c + 1) * perCol);
+        if(!mine.length) continue;
+        var x0 = MARGIN + c * (colW + gx), innerW = colW - pad * 2;
+        var cells = mine.map(function(i){
+          var img = images && images[i], st = content.setsSorted[i];
+          var notes = (st.notes || '').trim();
+          var nLines = notes ? estPptxLines(notes, innerW, notesFont) : 0;
+          var aspect = img && img.width && img.height ? img.width / img.height : 0;
+          return { img: img, notes: notes, aspect: aspect, notesH: nLines ? nLines * notesLH + 2 * MM : 0 };
+        });
+        var fixedH = 0, imgNat = 0;
+        cells.forEach(function(ce){ fixedH += pad * 2 + ce.notesH; imgNat += ce.aspect ? innerW / ce.aspect : 0; });
+        var k = imgNat > 0 ? Math.min(1, (bottom - top - gy * (cells.length - 1) - fixedH) / imgNat) : 1;
+        var y = top;
+        cells.forEach(function(ce){
+          var ih = ce.aspect ? innerW / ce.aspect * k : 0, iw = ce.aspect ? ih * ce.aspect : 0;
+          var ch = pad * 2 + ih + ce.notesH;
+          sl.addShape('roundRect', { x: x0, y: y, w: colW, h: ch, rectRadius: 0.05, fill: {color: WHITE}, line: {color: 'DCDEE4', width: 0.75} });
+          if(ce.img){
+            try{ sl.addImage({ data: ce.img.dataUrl, x: x0 + (colW - iw) / 2, y: y + pad, w: iw, h: ih }); }
+            catch(e){ console.error('pptx set slide image', e); }
+          }
+          if(ce.notes){
+            sl.addText(ce.notes, { x: x0 + pad, y: y + pad + ih + 1.5 * MM, w: innerW, h: ce.notesH, fontFace: 'Arial', fontSize: notesFont, color: DIM, align: 'left', valign: 'top', margin: 0, isTextBox: true });
+          }
+          y += ch + gy;
+        });
+      }
     }
     function layoutRightColumn(slide, y0, scale, spc, draw){
       var y = sectionBanner(slide, colXR, colWR, y0, L.gamePlanAttackTitle, GOOD, draw);
-      var subGap = 5.4 * MM, subColW = (colWR - subGap) / 2;
+      var subGap = 3 * MM, subColW = (colWR - subGap) / 2; // 4.92: 3 mm
       var xCol2 = colXR + subColW + subGap;
-      var yA = subLabel(slide, colXR, colWR, L.gamePlanHowAttackTitle, GOOD, y + 2 * MM, 9.5, draw);
+      var yA = subLabel(slide, colXR, colWR, L.gamePlanHowAttackTitle, GOOD, y + 0.5 * MM, 12, draw);
       // 4.75: "Cómo atacarlas" en DOS columnas (como en el ejemplo): se reparten los conceptos por
       // alto estimado, la 1ª columna hasta la mitad aprox. y el resto en la 2ª.
       var items = content.howAttackItems;
-      var heights = items.map(function(it){ return conceptList(null, 0, subColW, [it], 0, '17573F', '', 9.0, 8.3, scale, spc, false); });
+      var heights = items.map(function(it){ return conceptList(null, 0, subColW, [it], 0, '17573F', '', 10.5, 10.0, scale, spc, false); });
       var totalH = heights.reduce(function(a, b){ return a + b; }, 0), acc = 0, cut = items.length;
       for(var k = 0; k < items.length; k++){
         if(k > 0 && acc + heights[k] / 2 > totalH / 2){ cut = k; break; }
         acc += heights[k];
       }
-      var yA1 = conceptList(slide, colXR, subColW, items.slice(0, cut), yA, '17573F', L.gamePlanHowAttackEmpty, 9.0, 8.3, scale, spc, draw);
-      var yA2 = items.length > cut ? conceptList(slide, xCol2, subColW, items.slice(cut), yA, '17573F', '', 9.0, 8.3, scale, spc, draw) : yA;
-      var yQ = subLabel(slide, colXR, colWR, L.gamePlanWhoAttackTitle, GOOD, Math.max(yA1, yA2) + 3.5 * MM, 9.5, draw);
+      var yA1 = conceptList(slide, colXR, subColW, items.slice(0, cut), yA, '17573F', L.gamePlanHowAttackEmpty, 10.5, 10.0, scale, spc, draw);
+      var yA2 = items.length > cut ? conceptList(slide, xCol2, subColW, items.slice(cut), yA, '17573F', '', 10.5, 10.0, scale, spc, draw) : yA;
+      var yEndA = Math.max(yA1, yA2);
+      return whoSide === 'r' ? layoutWho(slide, colXR, yEndA, colWR, scale, spc, draw) : yEndA;
+    }
+    // 4.92: "A quién atacar" bajo "Cómo atacarlas" o bajo "Sus fuentes", donde quepa mejor (ver PDF).
+    var whoSide = 'r';
+    function layoutWho(slide, x, yAfter, w, scale, spc, draw){
+      var yQ = subLabel(slide, x, w, L.gamePlanWhoAttackTitle, GOOD, yAfter + 2.5 * MM, 12, draw);
       if(content.attackNote && content.attackNote.trim()){
-        yQ = layoutParagraph(slide, colXR, yQ + 1 * MM, colWR, scale, spc, draw, content.attackNote, '');
+        yQ = layoutParagraph(slide, x, yQ + 1 * MM, w, scale, spc, draw, content.attackNote, '');
       }
-      return layoutAttackPlayers(slide, colXR, yQ + 1 * MM, colWR, scale, spc, draw);
+      return layoutAttackPlayers(slide, x, yQ + 1 * MM, w, scale, spc, draw);
     }
 
     // ---- Diapositiva 1: Claves del partido + Cómo les defendemos/atacamos, TODO junto, en UNA
@@ -7546,9 +7731,15 @@ if('serviceWorker' in navigator){
       m = m || growMult;
       var yAfterClaves = layoutClaves(null, startY, scale * m.c, spc, false);
       var yTop = yAfterClaves + 3 * MM;
-      var leftEnd = layoutLeftColumn(null, yTop, scale * m.l, spc, false, setImages); // 4.75: se mide con las imágenes REALES (antes, con huecos de 80mm)
-      var rightEnd = layoutRightColumn(null, yTop, scale * m.r, spc, false);
-      return { left: leftEnd, right: rightEnd };
+      var best = null;
+      ['r'].forEach(function(side){ // 4.93: Marta prefiere "A quién atacar" siempre bajo "Cómo atacarlas"
+        whoSide = side;
+        var le = layoutLeftColumn(null, yTop, scale * m.l, spc, false);
+        var re = layoutRightColumn(null, yTop, scale * m.r, spc, false);
+        if(!best || Math.max(le, re) < Math.max(best.left, best.right) - 0.5 * MM) best = { left: le, right: re, side: side };
+      });
+      whoSide = best.side;
+      return { left: best.left, right: best.right };
     }
     function totalHeight(scale, spc){
       var ends = measureEnds(scale, spc);
@@ -7636,28 +7827,53 @@ if('serviceWorker' in navigator){
     // SEPARADO, de 0,03 en 0,03 y por turnos, mientras todo siga cabiendo con 2 mm de margen
     // (hasta x1,5). Así la columna derecha, normalmente más corta, ya no se queda con letra
     // pequeña y un hueco en blanco debajo solo porque la izquierda tuvo que encogerse.
-    var GROW_CAP = { c: 1.4, l: 1.4, r: 1.3 };
+    var GROW_CAP = { c: 1.4, l: 1.4, r: 1.4 };
     for(var iterGr = 0; iterGr < 40; iterGr++){
       var grewAny = false;
-      ['c', 'l', 'r'].forEach(function(k){
-        if(growMult[k] >= GROW_CAP[k]) return;
-        var prevM = growMult[k];
-        growMult[k] = Math.min(GROW_CAP[k], prevM + 0.03);
+      // 4.91: defensa y ataque crecen JUNTOS ('b' = l y r a la vez): misma letra en los dos bloques.
+      ['b', 'c'].forEach(function(k){
+        var keys = k === 'b' ? ['l', 'r'] : ['c'];
+        if(growMult[keys[0]] >= GROW_CAP[keys[0]]) return;
+        var prev = keys.map(function(q){ return growMult[q]; });
+        keys.forEach(function(q){ growMult[q] = Math.min(GROW_CAP[q], growMult[q] + 0.03); });
         var eg = measureEnds(scale, spc, growMult);
         var limG = bottomLimit - 2 * MM;
-        var okG = k === 'r' ? eg.right <= limG : (k === 'l' ? eg.left <= limG : Math.max(eg.left, eg.right) <= limG);
-        if(!okG){ growMult[k] = prevM; } else { grewAny = true; }
+        if(Math.max(eg.left, eg.right) > limG){ keys.forEach(function(q, qi){ growMult[q] = prev[qi]; }); } else { grewAny = true; }
       });
       if(!grewAny) break;
     }
 
+    // 4.92 (Marta: "a 10 el texto y a partir de eso todo en consecuencia"): suelo FIJO de 10 pt para
+    // el texto de defensa/ataque (notas) y las claves; títulos de concepto y nombres escalan igual.
+    // El estimador de líneas es pesimista, así que este suelo manda aunque la medición diga que va justo.
+    var TEXT_MIN_F = 10 / (10.0 * BODY_BOOST), CLAVES_MIN_F = 10 / (9.5 * BODY_BOOST);
+    if(scale * growMult.l < TEXT_MIN_F){ growMult.l = growMult.r = TEXT_MIN_F / scale; }
+    if(scale * growMult.c < CLAVES_MIN_F){ growMult.c = CLAVES_MIN_F / scale; }
+    attackShrink = 1;
+    // Con la letra ya fijada, lo que cede ahora son los huecos (spc, hasta 0,42).
+    for(var iterSp = 0; iterSp < 30; iterSp++){
+      var eSp = measureEnds(scale, spc, growMult);
+      if(Math.max(eSp.left, eSp.right) <= bottomLimit || spc <= 0.2) break;
+      spc = Math.max(0.2, spc - 0.04);
+    }
+    // Red de seguridad: solo si ni con los huecos al mínimo cabe (plan muy cargado), la letra baja
+    // del suelo de 10 pt, poco a poco y como mucho hasta 8,5 pt, antes que cortar texto.
+    var FL_TOL = typeof MM === 'number' ? 3 * MM : 3; // el estimador de líneas sobrestima ~3 mm
+    for(var iterFl = 0; iterFl < 12; iterFl++){
+      var eFl = measureEnds(scale, spc, growMult);
+      if(Math.max(eFl.left, eFl.right) <= bottomLimit + FL_TOL || scale * growMult.l <= TEXT_MIN_F * 1.0001) break; // 4.94: Marta quiere 10 pt fijos (antes bajaba hasta 8,5)
+      growMult.l *= 0.98; growMult.r *= 0.98; growMult.c *= 0.98;
+    }
+    
     var s2 = pptx.addSlide();
     s2.background = { color: WHITE };
     pageHeader(s2, L.gamePlanPdfTitle);
     var yAfterClavesDraw = layoutClaves(s2, startY, scale * growMult.c, spc, true);
     var yTopDraw = yAfterClavesDraw + 3 * MM;
-    layoutLeftColumn(s2, yTopDraw, scale * growMult.l, spc, true, setImages);
+    measureEnds(scale, spc, growMult); // fija whoSide
+    layoutLeftColumn(s2, yTopDraw, scale * growMult.l, spc, true);
     layoutRightColumn(s2, yTopDraw, scale * growMult.r, spc, true);
+    drawSetsSlide(setImages); // 4.89
 
     // ---- Diapositiva 2: fichas de jugadora, 2 columnas x 6 filas (12 por diapositiva) -- a
     // petición de Marta, la MISMA densidad que la página 2 del PDF (drawPlayerFacingReport), no
