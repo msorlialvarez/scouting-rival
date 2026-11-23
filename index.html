@@ -7059,7 +7059,7 @@ if('serviceWorker' in navigator){
       // el texto de defensa/ataque (notas) y las claves; títulos de concepto y nombres escalan igual.
       // El estimador de líneas es pesimista, así que este suelo manda aunque la medición diga que va justo.
       var TEXT_MIN_F = 10 / (10.0 * BODY_BOOST), CLAVES_MIN_F = 10 / (9.5 * BODY_BOOST);
-      if(scale * growMult.l < TEXT_MIN_F){ growMult.l = growMult.r = TEXT_MIN_F / scale; }
+      growMult.l = TEXT_MIN_F / scale; growMult.r = 0.9 * TEXT_MIN_F / scale; // 4.95: defensa 10 pt, ataque 9 pt (Marta)
       if(scale * growMult.c < CLAVES_MIN_F){ growMult.c = CLAVES_MIN_F / scale; }
       attackShrink = 1;
       for(var iterSp = 0; iterSp < 30; iterSp++){
@@ -7847,7 +7847,7 @@ if('serviceWorker' in navigator){
     // el texto de defensa/ataque (notas) y las claves; títulos de concepto y nombres escalan igual.
     // El estimador de líneas es pesimista, así que este suelo manda aunque la medición diga que va justo.
     var TEXT_MIN_F = 10 / (10.0 * BODY_BOOST), CLAVES_MIN_F = 10 / (9.5 * BODY_BOOST);
-    if(scale * growMult.l < TEXT_MIN_F){ growMult.l = growMult.r = TEXT_MIN_F / scale; }
+    growMult.l = TEXT_MIN_F / scale; growMult.r = 0.9 * TEXT_MIN_F / scale; // 4.95: defensa 10 pt, ataque 9 pt (Marta)
     if(scale * growMult.c < CLAVES_MIN_F){ growMult.c = CLAVES_MIN_F / scale; }
     attackShrink = 1;
     // Con la letra ya fijada, lo que cede ahora son los huecos (spc, hasta 0,42).
