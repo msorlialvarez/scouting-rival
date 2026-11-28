@@ -215,6 +215,8 @@ if('serviceWorker' in navigator){
   #fibaPasteZone table{ font-size:.72rem; border-collapse:collapse; }
 
   /* ---------- Collective scout ---------- */
+  /* 4.98: en Scout Colectivo los cuadros de texto crecen solos con el contenido. */
+  #collectiveView textarea{ overflow:hidden; }
   .collective-header{ display:flex; align-items:flex-start; justify-content:space-between; gap:1rem; flex-wrap:wrap; margin-bottom:1.4rem; }
   /* 4.97: la cabecera de Scout Colectivo (rival + Refrescar / Guardar / Generar informe) se queda fija arriba al bajar. */
   #collectiveView .collective-header{ position:sticky; top:0; z-index:40; background:var(--bg); margin:-1.5rem -1.6rem 1.4rem; padding:.9rem 1.6rem .8rem; border-bottom:1px solid var(--border); box-shadow:0 6px 12px -10px rgba(0,0,0,.25); }
@@ -308,7 +310,7 @@ if('serviceWorker' in navigator){
   .game-review-table .grt-row{ font-size:.75rem; font-weight:800; color:var(--text); display:flex; align-items:center; }
   .game-review-table textarea{ resize:none; overflow:hidden; font-size:.85rem; min-height:3.4rem; }
   @media (max-width:700px){ .game-review-table{ grid-template-columns:1fr; } }
-  .essence-item-row{ display:flex; align-items:center; gap:.6rem; background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:.45rem .6rem; }
+  .essence-item-row{ display:flex; align-items:flex-start; gap:.6rem; background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:.45rem .6rem; }
   .essence-item-row .item-bullet{ width:8px; height:8px; border-radius:50%; flex:none; background:var(--accent); }
   .essence-item-row.def .item-bullet{ background:var(--text-dim); }
   .essence-item-row input[type="text"]{ flex:1; min-width:0; background:transparent; border:none; font-size:.85rem; color:var(--text); padding:.1rem 0; }
@@ -5165,6 +5167,35 @@ if('serviceWorker' in navigator){
   // a una sola fila — usado en las celdas de notas/sistemas de "fuentes de generación"/"cómo
   // atacarlas" y en las notas de "jugadoras a atacar", para que nunca recorten texto de varias
   // líneas.
+  // 4.98 (Marta: "todos los espacios de texto en el scout colectivo se quedan pequeños... queremos
+  // que eso sea automático"): TODOS los textarea de Scout Colectivo se ajustan al texto: al escribir,
+  // cada vez que se repinta algo (MutationObserver) y, por si el valor se pone desde código o el
+  // cuadro estaba oculto, una comprobación ligera cada 1,5 s que solo agranda los que se han quedado cortos.
+  (function(){
+    function inColl(el){ return el && el.tagName === 'TEXTAREA' && el.closest && el.closest('#collectiveView'); }
+    function growAll(onlyShort){
+      var view = document.getElementById('collectiveView');
+      if(!view || view.hidden) return;
+      view.querySelectorAll('textarea').forEach(function(t){
+        if(t.offsetParent === null) return;
+        if(onlyShort && t.scrollHeight <= t.clientHeight + 2) return;
+        autoGrowTextarea(t);
+      });
+    }
+    var pending = false;
+    function schedule(){ if(pending) return; pending = true; requestAnimationFrame(function(){ pending = false; growAll(false); }); }
+    document.addEventListener('input', function(e){ if(inColl(e.target)) autoGrowTextarea(e.target); }, true);
+    function watch(){
+      var view = document.getElementById('collectiveView');
+      if(view && window.MutationObserver){
+        new MutationObserver(schedule).observe(view, {childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'class']});
+      }
+    }
+    if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watch); else watch();
+    window.addEventListener('resize', schedule);
+    setInterval(function(){ if(document.visibilityState === 'visible') growAll(true); }, 1500);
+  })();
+
   function autoGrowTextarea(el){
     // Si el propio campo o alguno de sus contenedores está oculto (display:none -- p. ej. el
     // detalle plegado de una ficha de jugadora en Scout Colectivo, antes de pulsar "Ver
@@ -6002,7 +6033,7 @@ if('serviceWorker' in navigator){
     list.innerHTML = items.map(function(it, idx){
       return '<div class="essence-item-row ' + kind + ' g' + itemGameNo(it) + '" data-id="' + esc(it.id) + '">' +
         '<span class="item-bullet"></span>' +
-        '<input type="text" data-field="text" value="' + esc(it.text || '') + '">' +
+        '<textarea data-field="text" rows="1">' + esc(it.text || '') + '</textarea>' + // 4.98: textarea que crece (antes input de 1 línea que cortaba el texto)
         gameChipHtml(it) +
         '<label class="attack-player-plan" title="Incluir esta idea en Claves del partido (Plan de Partido)"><input type="checkbox" data-essence-plan' + (planChecked('claves', it.id) ? ' checked' : '') + '> Plan</label>' +
         '<div class="item-reorder">' +
