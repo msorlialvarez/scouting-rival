@@ -216,6 +216,9 @@ if('serviceWorker' in navigator){
 
   /* ---------- Collective scout ---------- */
   .collective-header{ display:flex; align-items:flex-start; justify-content:space-between; gap:1rem; flex-wrap:wrap; margin-bottom:1.4rem; }
+  /* 4.97: la cabecera de Scout Colectivo (rival + Refrescar / Guardar / Generar informe) se queda fija arriba al bajar. */
+  #collectiveView .collective-header{ position:sticky; top:0; z-index:40; background:var(--bg); margin:-1.5rem -1.6rem 1.4rem; padding:.9rem 1.6rem .8rem; border-bottom:1px solid var(--border); box-shadow:0 6px 12px -10px rgba(0,0,0,.25); }
+  @media (max-width: 760px){ #collectiveView .collective-header{ position:static; margin:0 0 1.4rem; padding:0; border:none; box-shadow:none; } }
   .collective-rival-id{ display:flex; align-items:center; gap:.8rem; }
   .collective-rival-text h2{ font-size:1.2rem; }
   .collective-meta{ display:block; font-size:.82rem; color:var(--text-dim); margin-top:.15rem; }
@@ -3656,10 +3659,25 @@ if('serviceWorker' in navigator){
     el.querySelectorAll('[data-add-existing]').forEach(function(btn){
       btn.addEventListener('click', function(){
         var row = btn.closest('.add-picker-row');
-        var num = Number(row.querySelector('.api-number').value) || 0;
+        var num = normDorsal(row.querySelector('.api-number').value);
         addExistingPlayerToRoster(btn.getAttribute('data-add-existing'), num);
       });
     });
+  }
+  // 4.97: dorsal "00" (Marta: "no existe la opción de poner 00 de dorsal"). El dorsal se guarda como
+  // TEXTO (patch19: roster.number pasa de integer a text): "00" y "0" son distintos; cualquier otro
+  // número se guarda sin ceros delante ("07" -> "7"). Al ordenar, el 00 va antes que el 0.
+  function normDorsal(v){
+    var t = String(v == null ? '' : v).trim();
+    if(!/^\d{1,3}$/.test(t)) return t === '' ? '0' : t.slice(0, 3);
+    if(/^0+$/.test(t)) return t.length >= 2 ? '00' : '0';
+    return String(parseInt(t, 10));
+  }
+  function dorsalKey(v){
+    var t = String(v == null ? '' : v).trim();
+    if(t === '00') return -0.5;
+    var n = Number(t);
+    return isNaN(n) ? 0 : n;
   }
   function addExistingPlayerToRoster(playerId, number){
     var ref = currentRivalRef();
@@ -3684,7 +3702,7 @@ if('serviceWorker' in navigator){
       // podía mostrar "Esta jugadora ya no existe." hasta que llegara el
       // evento realtime.
       rememberNewPlayer(ref.id, newPlayerData);
-      return rivalRef.collection('roster').add({ playerId: ref.id, number: 0, addedAt: nowIso() }).then(function(){ return ref.id; });
+      return rivalRef.collection('roster').add({ playerId: ref.id, number: '0', addedAt: nowIso() }).then(function(){ return ref.id; });
     }).then(function(newId){
       closeAddPicker();
       switchSection('players');
@@ -3748,7 +3766,7 @@ if('serviceWorker' in navigator){
       if(!cell) continue;
       if(!position){ var pos = normalizeFebPosition(cell); if(pos){ position = pos; continue; } }
       if(height === null){ var h = parseFebHeightCm(cell); if(h !== null){ height = h; continue; } }
-      if(number === null && /^\d{1,3}$/.test(cell)){ number = parseInt(cell, 10); continue; }
+      if(number === null && /^\d{1,3}$/.test(cell)){ number = normDorsal(cell); continue; }
       if(!name && /[a-zA-ZÀ-ÿ]{3,}/.test(cell) && /\s/.test(cell)) name = cell;
     }
     // 4.68 del HANDOFF: antes se exigía posición O altura para aceptar la fila, y las jugadoras
@@ -3922,7 +3940,7 @@ if('serviceWorker' in navigator){
           var p = state.febImportPlayers[i];
           if(!p) return;
           if(field === 'selected') p.selected = input.checked;
-          else if(field === 'number') p.number = input.value.trim() === '' ? null : Number(input.value);
+          else if(field === 'number') p.number = input.value.trim() === '' ? null : normDorsal(input.value);
           else p[field] = input.value;
         });
       });
@@ -3946,7 +3964,7 @@ if('serviceWorker' in navigator){
           strengths: '', weaknesses: '', defend: '', informe: '',
           updatedAt: nowIso()
         }).then(function(ref){
-          return rivalRef.collection('roster').add({ playerId: ref.id, number: p.number || 0, addedAt: nowIso() });
+          return rivalRef.collection('roster').add({ playerId: ref.id, number: p.number != null && p.number !== '' ? p.number : '0', addedAt: nowIso() });
         });
       });
     });
@@ -4308,7 +4326,7 @@ if('serviceWorker' in navigator){
     if(!fullName) fullName = nameCell ? nameCell.textContent.trim() : '';
     if(!fullName) return null;
     var numberRaw = colMap.number != null && cells[colMap.number] ? cells[colMap.number].textContent.trim() : '';
-    var number = /^\d{1,3}$/.test(numberRaw) ? parseInt(numberRaw, 10) : null;
+    var number = /^\d{1,3}$/.test(numberRaw) ? normDorsal(numberRaw) : null;
     var parts = splitFebName(fullName);
     var heightRaw = colMap.height != null && cells[colMap.height] ? cells[colMap.height].textContent.trim() : '';
     var positionRaw = colMap.position != null && cells[colMap.position] ? cells[colMap.position].textContent.trim() : '';
@@ -4413,7 +4431,7 @@ if('serviceWorker' in navigator){
           var p = state.fibaImportPlayers[i];
           if(!p) return;
           if(field === 'selected') p.selected = input.checked;
-          else if(field === 'number') p.number = input.value.trim() === '' ? null : Number(input.value);
+          else if(field === 'number') p.number = input.value.trim() === '' ? null : normDorsal(input.value);
           else p[field] = input.value;
         });
       });
@@ -4437,7 +4455,7 @@ if('serviceWorker' in navigator){
           strengths: '', weaknesses: '', defend: '', informe: '',
           updatedAt: nowIso()
         }).then(function(ref){
-          return rivalRef.collection('roster').add({ playerId: ref.id, number: p.number || 0, addedAt: nowIso() });
+          return rivalRef.collection('roster').add({ playerId: ref.id, number: p.number != null && p.number !== '' ? p.number : '0', addedAt: nowIso() });
         });
       });
     });
@@ -4814,7 +4832,8 @@ if('serviceWorker' in navigator){
     if(mode === 'roster'){
       var numInput = card.querySelector('[data-roster-number]');
       numInput.addEventListener('change', function(){
-        var val = Number(numInput.value) || 0;
+        var val = normDorsal(numInput.value);
+        numInput.value = val;
         currentRivalRef().collection('roster').doc(rosterId).update({number: val}).catch(function(err){ console.error(err); });
       });
 
@@ -5014,7 +5033,7 @@ if('serviceWorker' in navigator){
       var sa = SHOOT_ORDER[a.player.shootThreat] != null ? SHOOT_ORDER[a.player.shootThreat] : 1;
       var sb = SHOOT_ORDER[b.player.shootThreat] != null ? SHOOT_ORDER[b.player.shootThreat] : 1;
       if(sa !== sb) return sa - sb;
-      return (Number(a.number)||0) - (Number(b.number)||0);
+      return dorsalKey(a.number) - dorsalKey(b.number);
     });
 
     var html = joined.length ? joined.map(function(item){
@@ -5067,7 +5086,7 @@ if('serviceWorker' in navigator){
     var joined = state.roster.map(function(r){
       var p = state.allPlayers.find(function(pl){ return pl.id === r.playerId; });
       return p ? { rosterId: r.id, player: p, number: r.number, inCollective: r.inCollective !== false } : null;
-    }).filter(Boolean).sort(function(a,b){ return (Number(a.number)||0) - (Number(b.number)||0); });
+    }).filter(Boolean).sort(function(a,b){ return dorsalKey(a.number) - dorsalKey(b.number); });
 
     list.innerHTML = joined.map(function(item){
       var p = item.player;
@@ -8037,7 +8056,7 @@ if('serviceWorker' in navigator){
       var ta = THREAT_ORDER[a.player.threat] != null ? THREAT_ORDER[a.player.threat] : 1;
       var tb = THREAT_ORDER[b.player.threat] != null ? THREAT_ORDER[b.player.threat] : 1;
       if(ta !== tb) return ta - tb;
-      return (Number(a.number) || 0) - (Number(b.number) || 0);
+      return dorsalKey(a.number) - dorsalKey(b.number);
     });
     // 2 columnas x 6 filas = 12 por diapositiva, la MISMA densidad que la página 2 del PDF -- si
     // algún día una plantilla tuviera más de 12 (no es lo habitual, el PDF tampoco lo contempla
@@ -8451,7 +8470,7 @@ if('serviceWorker' in navigator){
           var ta = THREAT_ORDER[a.player.threat] != null ? THREAT_ORDER[a.player.threat] : 1;
           var tb = THREAT_ORDER[b.player.threat] != null ? THREAT_ORDER[b.player.threat] : 1;
           if(ta !== tb) return ta - tb;
-          return (Number(a.number)||0) - (Number(b.number)||0);
+          return dorsalKey(a.number) - dorsalKey(b.number);
         });
         var cardMargin = 16, cardColGap = 8;
         var cardColW = (210 - cardMargin*2 - cardColGap) / 2;
@@ -8916,7 +8935,7 @@ if('serviceWorker' in navigator){
         var ta = THREAT_ORDER[a.player.threat] != null ? THREAT_ORDER[a.player.threat] : 1;
         var tb = THREAT_ORDER[b.player.threat] != null ? THREAT_ORDER[b.player.threat] : 1;
         if(ta !== tb) return ta - tb;
-        return (Number(a.number)||0) - (Number(b.number)||0);
+        return dorsalKey(a.number) - dorsalKey(b.number);
       });
       var L = tr(lang);
       var headerLabel = ((rival.name||'Rival') + (rival.season ? ' · ' + rival.season : '')).toUpperCase() + '  —  ' + L.playerSheetsLabel;
@@ -9058,7 +9077,7 @@ if('serviceWorker' in navigator){
       var ta = THREAT_ORDER[a.player.threat] != null ? THREAT_ORDER[a.player.threat] : 1;
       var tb = THREAT_ORDER[b.player.threat] != null ? THREAT_ORDER[b.player.threat] : 1;
       if(ta !== tb) return ta - tb;
-      return (Number(a.number)||0) - (Number(b.number)||0);
+      return dorsalKey(a.number) - dorsalKey(b.number);
     });
 
     sorted.forEach(function(item){
@@ -9645,7 +9664,7 @@ if('serviceWorker' in navigator){
       var ta = THREAT_ORDER[a.player.threat] != null ? THREAT_ORDER[a.player.threat] : 1;
       var tb = THREAT_ORDER[b.player.threat] != null ? THREAT_ORDER[b.player.threat] : 1;
       if(ta !== tb) return ta - tb;
-      return (Number(a.number)||0) - (Number(b.number)||0);
+      return dorsalKey(a.number) - dorsalKey(b.number);
     });
 
     return Promise.all([loadImageAsync(rival.logo), loadImageAsync(compLogo)]).then(function(loaded){
@@ -9772,7 +9791,7 @@ if('serviceWorker' in navigator){
       var ta = THREAT_ORDER[a.player.threat] != null ? THREAT_ORDER[a.player.threat] : 1;
       var tb = THREAT_ORDER[b.player.threat] != null ? THREAT_ORDER[b.player.threat] : 1;
       if(ta !== tb) return ta - tb;
-      return (Number(a.number)||0) - (Number(b.number)||0);
+      return dorsalKey(a.number) - dorsalKey(b.number);
     });
 
     doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
@@ -10185,7 +10204,7 @@ if('serviceWorker' in navigator){
       var ta = THREAT_ORDER[a.player.threat] != null ? THREAT_ORDER[a.player.threat] : 1;
       var tb = THREAT_ORDER[b.player.threat] != null ? THREAT_ORDER[b.player.threat] : 1;
       if(ta !== tb) return ta - tb;
-      return (Number(a.number)||0) - (Number(b.number)||0);
+      return dorsalKey(a.number) - dorsalKey(b.number);
     });
 
     doc.setFont('helvetica', 'normal'); doc.setFontSize(8);
@@ -10638,7 +10657,7 @@ if('serviceWorker' in navigator){
       var ta = THREAT_ORDER[a.player.threat] != null ? THREAT_ORDER[a.player.threat] : 1;
       var tb = THREAT_ORDER[b.player.threat] != null ? THREAT_ORDER[b.player.threat] : 1;
       if(ta !== tb) return ta - tb;
-      return (Number(a.number)||0) - (Number(b.number)||0);
+      return dorsalKey(a.number) - dorsalKey(b.number);
     });
     var gap = 5;
     var cardW = (pageW - margin*2 - gap) / 2;
@@ -10959,7 +10978,7 @@ if('serviceWorker' in navigator){
       var ta = THREAT_ORDER[a.player.threat] != null ? THREAT_ORDER[a.player.threat] : 1;
       var tb = THREAT_ORDER[b.player.threat] != null ? THREAT_ORDER[b.player.threat] : 1;
       if(ta !== tb) return ta - tb;
-      return (Number(a.number)||0) - (Number(b.number)||0);
+      return dorsalKey(a.number) - dorsalKey(b.number);
     });
 
     if(!sorted.length){
