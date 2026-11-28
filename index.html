@@ -3191,16 +3191,19 @@ if('serviceWorker' in navigator){
     var unsubGamePlanClaves = rivalRef.collection('gamePlanClavesItems').orderBy('order', 'asc').onSnapshot(function(snap){
       state.gamePlanClavesItems = snap.docs.map(function(d){ return Object.assign({id:d.id}, d.data()); });
       renderGamePlanClavesItems();
+      syncPlanCheckboxes();
     }, function(err){ console.error('gamePlanClavesItems onSnapshot', err); });
 
     var unsubGamePlanFuentes = rivalRef.collection('gamePlanFuentesItems').orderBy('order', 'asc').onSnapshot(function(snap){
       state.gamePlanFuentesItems = snap.docs.map(function(d){ return Object.assign({id:d.id}, d.data()); });
       renderGamePlanConceptList('gamePlanFuentesItems');
+      syncPlanCheckboxes();
     }, function(err){ console.error('gamePlanFuentesItems onSnapshot', err); });
 
     var unsubGamePlanHowAttack = rivalRef.collection('gamePlanHowAttackItems').orderBy('order', 'asc').onSnapshot(function(snap){
       state.gamePlanHowAttackItems = snap.docs.map(function(d){ return Object.assign({id:d.id}, d.data()); });
       renderGamePlanConceptList('gamePlanHowAttackItems');
+      syncPlanCheckboxes();
     }, function(err){ console.error('gamePlanHowAttackItems onSnapshot', err); });
 
     state.rivalSub.push(unsubGameReviews, unsubRival, unsubRoster, unsubOffSources, unsubDefSources, unsubAttackPlayers, unsubOffEssenceItems, unsubDefEssenceItems, unsubStartingFives, unsubOffSystemsPdfMeta, unsubAdvancedStatsMeta, unsubGamePlanSets, unsubGamePlanClaves, unsubGamePlanFuentes, unsubGamePlanHowAttack);
@@ -5223,7 +5226,7 @@ if('serviceWorker' in navigator){
         '<textarea data-src-field="systems" rows="1" placeholder="Sistemas">' + esc(r.systems || '') + '</textarea>' +
         '<div class="src-row-actions">' +
           gameChipHtml(r) +
-          '<label class="attack-player-plan" title="' + esc(planTitle) + '"><input type="checkbox" data-src-plan' + (r.id ? '' : ' disabled') + (r.inGamePlan ? ' checked' : '') + '> Plan</label>' +
+          '<label class="attack-player-plan" title="' + esc(planTitle) + '"><input type="checkbox" data-src-plan' + (r.id ? '' : ' disabled') + (r.id && planChecked(kind === 'off' ? 'fuentes' : 'how', r.id) ? ' checked' : '') + '> Plan</label>' +
           reorderHtml +
           '<button type="button" class="btn-del" data-src-del title="Eliminar fila">✕</button>' +
         '</div>' +
@@ -5306,43 +5309,114 @@ if('serviceWorker' in navigator){
     ref.collection(kind + 'Sources').add(data).catch(function(err){ console.error('add src row', err); });
   }
 
-  function toggleSrcPlan(kind, collName, row, checked){
+  // ---- 4.96: casillas "Plan" robustas (Marta: "se desmarcan solas", "no pasa al Plan", "duplicados") ----
+  // Antes la casilla mostraba el campo `inGamePlan` de la fila y, al desmarcar, se borraban las
+  // copias que la app TENÍA EN MEMORIA. Con el servidor lento, si se marcaba y desmarcaba antes de
+  // que llegara la copia nueva, la copia se quedaba en el Plan (y la casilla salía desmarcada); al
+  // volver a marcar se creaba otra → duplicados. En la base de datos había 17 copias en ese estado.
+  // Ahora: (1) la casilla está marcada si EXISTE la copia en el Plan de Partido (lo que de verdad
+  // sale en el PDF), (2) al marcar se comprueba EN EL SERVIDOR que no exista ya antes de crearla,
+  // (3) al desmarcar se borran EN EL SERVIDOR todas las copias de esa fila, estén o no en memoria,
+  // y (4) mientras la operación está en curso la casilla mantiene lo que pulsaste.
+  var PLAN_LINKS = {
+    claves:  { coll: 'gamePlanClavesItems',    table: 'game_plan_claves_items',     col: 'source_essence_id',    field: 'sourceEssenceId' },
+    fuentes: { coll: 'gamePlanFuentesItems',   table: 'game_plan_fuentes_items',    col: 'source_off_source_id', field: 'sourceOffSourceId' },
+    how:     { coll: 'gamePlanHowAttackItems', table: 'game_plan_how_attack_items', col: 'source_def_source_id', field: 'sourceDefSourceId' }
+  };
+  var planPending = {}; // 'tipo:id' -> { checked, until }
+  function planLinkedItems(type, srcId){
+    var L = PLAN_LINKS[type];
+    return (state[L.coll] || []).filter(function(it){ return it[L.field] === srcId; });
+  }
+  function planChecked(type, srcId){
+    var p = planPending[type + ':' + srcId];
+    if(p && Date.now() < p.until) return p.checked;
+    return planLinkedItems(type, srcId).length > 0;
+  }
+  function syncPlanCheckboxes(){
+    // Solo se cambia el estado de las casillas (sin repintar filas: no molesta si estás escribiendo).
+    Object.keys(planPending).forEach(function(k){
+      var parts = k.split(':'), p = planPending[k];
+      if(Date.now() >= p.until || (planLinkedItems(parts[0], parts[1]).length > 0) === p.checked) delete planPending[k];
+    });
+    ['offEssenceItems', 'defEssenceItems'].forEach(function(listId){
+      var list = document.getElementById(listId);
+      if(!list) return;
+      list.querySelectorAll('[data-essence-plan]').forEach(function(cb){
+        var host = cb.closest('[data-id]'); var id = host && host.getAttribute('data-id');
+        if(id) cb.checked = planChecked('claves', id);
+      });
+    });
+    document.querySelectorAll('[data-src-plan]').forEach(function(cb){
+      var host = cb.closest('[data-src-id]'); var id = host && host.getAttribute('data-src-id');
+      if(!id) return;
+      var type = (state.offSources || []).some(function(r){ return r.id === id; }) ? 'fuentes' : 'how';
+      cb.checked = planChecked(type, id);
+    });
+  }
+  function setPlanLink(type, srcId, checked, buildCopy, flagColl){
     var ref = currentRivalRef();
-    if(!ref || !row) return;
-    ref.collection(collName).doc(row.id).update({inGamePlan: checked}).catch(function(err){ showGamePlanDataError(err, 'guardar la casilla "Plan"'); });
+    var L = PLAN_LINKS[type];
+    if(!ref || !srcId) return;
+    planPending[type + ':' + srcId] = { checked: checked, until: Date.now() + 20000 };
+    syncPlanCheckboxes();
+    // El campo `inGamePlan` de la fila se sigue guardando (por compatibilidad), pero ya no manda.
+    ref.collection(flagColl).doc(srcId).update({inGamePlan: checked}).catch(function(err){ console.warn('inGamePlan', err); });
+    var done = function(){ notifyTableListeners(L.table); };
+    var fail = function(err, what){
+      delete planPending[type + ':' + srcId];
+      syncPlanCheckboxes();
+      showGamePlanDataError(err, what);
+    };
+    if(!navigator.onLine || !supabaseClient){
+      // Sin conexión: como antes, con lo que hay en memoria.
+      if(checked){ if(!planLinkedItems(type, srcId).length) ref.collection(L.coll).add(buildCopy()).catch(function(e){ fail(e, 'añadir al Plan de Partido'); }); }
+      else planLinkedItems(type, srcId).forEach(function(it){ ref.collection(L.coll).doc(it.id).delete().catch(function(){}); });
+      return;
+    }
     if(checked){
-      if(kind === 'off'){
-        // Solo concepto (fuente) + propuesta defensiva -- a petición de Marta, notas y sistemas
-        // (de uso interno del cuerpo técnico) NO se llevan al Plan de Partido.
-        ref.collection('gamePlanFuentesItems').add({
-          concept: row.source || '', notes: row.defensiveProposal || '', order: Date.now(), sourceOffSourceId: row.id
-        }).catch(function(err){ showGamePlanDataError(err, 'añadir la fuente al Plan de Partido'); });
-      } else {
-        // Concepto (cómo atacarlas) + mensaje jugadoras + sistemas para explotarlo -- notas
-        // internas tampoco se llevan aquí.
-        ref.collection('gamePlanHowAttackItems').add({
-          concept: row.source || '', notes: row.playerMessage || '', systems: row.systems || '', order: Date.now(), sourceDefSourceId: row.id
-        }).catch(function(err){ showGamePlanDataError(err, 'añadir a "Cómo atacarlas" del Plan de Partido'); });
-      }
+      supabaseClient.from(L.table).select('id').eq(L.col, srcId).limit(1).then(function(res){
+        if(res.error) throw res.error;
+        if(res.data && res.data.length) return; // ya está en el Plan: no se duplica
+        return ref.collection(L.coll).add(buildCopy());
+      }).then(done).catch(function(err){
+        // 23505 = ya existe (índice único del patch18): no es un error para el usuario.
+        if(err && (err.code === '23505' || /duplicate key/i.test(String(err.message || '')))){ done(); return; }
+        fail(err, 'añadir al Plan de Partido');
+      });
     } else {
-      unlinkSrcTarget(kind, row.id);
+      supabaseClient.from(L.table).delete().eq(L.col, srcId).then(function(res){
+        if(res.error) throw res.error;
+        done();
+      }).catch(function(err){ fail(err, 'quitar del Plan de Partido'); });
     }
   }
 
-  // Quita del Plan de Partido la(s) copia(s) vinculada(s) a esta fila de origen -- al
-  // desmarcar "Plan" (toggleSrcPlan) o al borrar la fila entera (ver data-src-del más arriba).
+  function toggleSrcPlan(kind, collName, row, checked){
+    if(!row) return;
+    setPlanLink(kind === 'off' ? 'fuentes' : 'how', row.id, checked, function(){
+      // Off: solo concepto + propuesta defensiva (notas y sistemas son de uso interno).
+      // Def: concepto + mensaje jugadoras + sistemas.
+      return kind === 'off'
+        ? { concept: row.source || '', notes: row.defensiveProposal || '', order: Date.now(), sourceOffSourceId: row.id }
+        : { concept: row.source || '', notes: row.playerMessage || '', systems: row.systems || '', order: Date.now(), sourceDefSourceId: row.id };
+    }, collName);
+  }
+
   function unlinkSrcTarget(kind, srcRowId){
-    var ref = currentRivalRef();
-    if(!ref || !srcRowId) return;
-    if(kind === 'off'){
-      state.gamePlanFuentesItems.filter(function(it){ return it.sourceOffSourceId === srcRowId; }).forEach(function(it){
-        ref.collection('gamePlanFuentesItems').doc(it.id).delete().catch(function(err){ console.error('quitar fuente vinculada', err); });
-      });
-    } else {
-      state.gamePlanHowAttackItems.filter(function(it){ return it.sourceDefSourceId === srcRowId; }).forEach(function(it){
-        ref.collection('gamePlanHowAttackItems').doc(it.id).delete().catch(function(err){ console.error('quitar concepto vinculado', err); });
-      });
+    if(!srcRowId) return;
+    var type = kind === 'off' ? 'fuentes' : 'how', L = PLAN_LINKS[type], ref = currentRivalRef();
+    if(supabaseClient && navigator.onLine){
+      supabaseClient.from(L.table).delete().eq(L.col, srcRowId).then(function(res){
+        if(res.error) throw res.error;
+        notifyTableListeners(L.table);
+      }).catch(function(err){ console.error('quitar copia vinculada', err); });
+      return;
     }
+    if(!ref) return;
+    planLinkedItems(type, srcRowId).forEach(function(it){
+      ref.collection(L.coll).doc(it.id).delete().catch(function(err){ console.error('quitar copia vinculada', err); });
+    });
   }
 
   // Antes, si guardar/añadir/borrar algo del Plan de Partido fallaba (por ejemplo porque a la
@@ -5911,7 +5985,7 @@ if('serviceWorker' in navigator){
         '<span class="item-bullet"></span>' +
         '<input type="text" data-field="text" value="' + esc(it.text || '') + '">' +
         gameChipHtml(it) +
-        '<label class="attack-player-plan" title="Incluir esta idea en Claves del partido (Plan de Partido)"><input type="checkbox" data-essence-plan' + (it.inGamePlan ? ' checked' : '') + '> Plan</label>' +
+        '<label class="attack-player-plan" title="Incluir esta idea en Claves del partido (Plan de Partido)"><input type="checkbox" data-essence-plan' + (planChecked('claves', it.id) ? ' checked' : '') + '> Plan</label>' +
         '<div class="item-reorder">' +
           '<button type="button" class="btn-reorder" data-item-up' + (idx === 0 ? ' disabled' : '') + ' title="Subir">▲</button>' +
           '<button type="button" class="btn-reorder" data-item-down' + (idx === items.length - 1 ? ' disabled' : '') + ' title="Bajar">▼</button>' +
@@ -5961,20 +6035,11 @@ if('serviceWorker' in navigator){
   }
 
   function toggleEssenceItemPlan(kind, collName, item, checked){
-    var ref = currentRivalRef();
-    if(!ref || !item) return;
-    ref.collection(collName).doc(item.id).update({inGamePlan: checked}).catch(function(err){ showGamePlanDataError(err, 'guardar la casilla "Plan"'); });
-    if(checked){
-      // Esencia ofensiva -> nuestra defensa; Esencia defensiva -> nuestro ataque (ver comentario
-      // más arriba, en renderEssenceItems).
-      var category = kind === 'off' ? 'defensa' : 'ataque';
-      ref.collection('gamePlanClavesItems').add({text: item.text || '', category: category, order: Date.now(), sourceEssenceId: item.id})
-        .catch(function(err){ showGamePlanDataError(err, 'añadir la clave al Plan de Partido'); });
-    } else {
-      state.gamePlanClavesItems.filter(function(k){ return k.sourceEssenceId === item.id; }).forEach(function(k){
-        ref.collection('gamePlanClavesItems').doc(k.id).delete().catch(function(err){ console.error('quitar clave vinculada', err); });
-      });
-    }
+    if(!item) return;
+    // Esencia ofensiva -> nuestra defensa; Esencia defensiva -> nuestro ataque.
+    setPlanLink('claves', item.id, checked, function(){
+      return {text: item.text || '', category: kind === 'off' ? 'defensa' : 'ataque', order: Date.now(), sourceEssenceId: item.id};
+    }, collName);
   }
 
   function addEssenceItem(kind, text){
