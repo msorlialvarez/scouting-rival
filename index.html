@@ -7077,7 +7077,10 @@ if('serviceWorker' in navigator){
       var yTop = yAfterClaves + 3;
       // 4.92: se prueban las dos posiciones de "A quién atacar" y se queda la que deja la página más corta.
       var best = null;
-      ['r'].forEach(function(side){ // 4.93: Marta prefiere "A quién atacar" siempre bajo "Cómo atacarlas"
+      // 4.99: "A quién atacar" va bajo "Cómo atacarlas" (preferencia de Marta, 4.93) SIEMPRE QUE QUEPA;
+      // si ahí se sale de la página (Impulso 360 Estepona: se cortaba entero), pasa bajo "Sus fuentes".
+      ['r', 'l'].forEach(function(side){
+        if(best && best.side === 'r' && Math.max(best.left, best.right) <= bottomLimit + 3) return;
         whoSide = side;
         var le = layoutLeftColumn(yTop, scale * m.l, spc, false);
         var re = layoutRightColumn(yTop, scale * m.r, spc, false);
@@ -7187,7 +7190,7 @@ if('serviceWorker' in navigator){
       var FL_TOL = typeof MM === 'number' ? 3 * MM : 3; // el estimador de líneas sobrestima ~3 mm
       for(var iterFl = 0; iterFl < 12; iterFl++){
         var eFl = measureEnds(scale, spc, growMult);
-        if(Math.max(eFl.left, eFl.right) <= bottomLimit + FL_TOL || scale * growMult.l <= TEXT_MIN_F * 1.0001) break; // 4.94: Marta quiere 10 pt fijos (antes bajaba hasta 8,5)
+        if(Math.max(eFl.left, eFl.right) <= bottomLimit + FL_TOL || scale * growMult.l <= TEXT_MIN_F * 0.7) break; // 4.99: 10/9 pt fijos SALVO que no quepa ni moviendo "A quién atacar": entonces baja (mín. 7/6,3 pt) antes que cortar
         growMult.l *= 0.98; growMult.r *= 0.98; growMult.c *= 0.98;
       }
       
@@ -7847,7 +7850,9 @@ if('serviceWorker' in navigator){
       var yAfterClaves = layoutClaves(null, startY, scale * m.c, spc, false);
       var yTop = yAfterClaves + 3 * MM;
       var best = null;
-      ['r'].forEach(function(side){ // 4.93: Marta prefiere "A quién atacar" siempre bajo "Cómo atacarlas"
+      // 4.99: bajo "Cómo atacarlas" siempre que quepa; si no, bajo "Sus fuentes" (ver PDF).
+      ['r', 'l'].forEach(function(side){
+        if(best && best.side === 'r' && Math.max(best.left, best.right) <= bottomLimit + 3 * MM) return;
         whoSide = side;
         var le = layoutLeftColumn(null, yTop, scale * m.l, spc, false);
         var re = layoutRightColumn(null, yTop, scale * m.r, spc, false);
@@ -7976,7 +7981,7 @@ if('serviceWorker' in navigator){
     var FL_TOL = typeof MM === 'number' ? 3 * MM : 3; // el estimador de líneas sobrestima ~3 mm
     for(var iterFl = 0; iterFl < 12; iterFl++){
       var eFl = measureEnds(scale, spc, growMult);
-      if(Math.max(eFl.left, eFl.right) <= bottomLimit + FL_TOL || scale * growMult.l <= TEXT_MIN_F * 1.0001) break; // 4.94: Marta quiere 10 pt fijos (antes bajaba hasta 8,5)
+      if(Math.max(eFl.left, eFl.right) <= bottomLimit + FL_TOL || scale * growMult.l <= TEXT_MIN_F * 0.7) break; // 4.99: 10/9 pt fijos SALVO que no quepa ni moviendo "A quién atacar": entonces baja (mín. 7/6,3 pt) antes que cortar
       growMult.l *= 0.98; growMult.r *= 0.98; growMult.c *= 0.98;
     }
     
